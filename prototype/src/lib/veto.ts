@@ -13,6 +13,7 @@ export type Limits = {
 /** Prototype access assumptions follow the group's agreed settings. */
 export type Candidate = {
   movie: Movie;
+  runtimeAssumed?: boolean;
   source: number;
   audio: string;
   subtitles: boolean;
@@ -24,7 +25,7 @@ export type Ballot = Record<number, Response>;
 
 export const PROTOTYPE_RUNTIME_MINUTES = 120;
 
-/** Keep nomination immediate when catalog fields are missing or incomplete. */
+/** Fill missing catalog fields with the round’s assumptions for eligibility checks. */
 export function assumeCandidate(
   movie: Movie,
   limits: Limits,
@@ -36,6 +37,7 @@ export function assumeCandidate(
     : PROTOTYPE_RUNTIME_MINUTES;
   return {
     movie: { ...movie, runtime },
+    ...(movie.runtime !== runtime ? { runtimeAssumed: true } : {}),
     source: limits.services.find((id) => movie.provider_ids?.includes(id)) ?? limits.services[0] ?? 0,
     audio: limits.audioLanguages.includes(movie.original_language)
       ? movie.original_language
@@ -150,6 +152,19 @@ export function clearFavorite(results: ReturnType<typeof tally>, viewers: number
   const mostWanted = Math.max(0, ...enthusiastic.map(({ counts }) => counts.want));
   const leaders = enthusiastic.filter(({ counts }) => counts.want === mostWanted);
   return leaders.length === 1 ? leaders[0].candidate.movie.id : null;
+}
+
+/** A tie means the same anonymous vote totals in all four categories. */
+export function tiedSurvivors(results: ReturnType<typeof tally>): string[][] {
+  const groups = new Map<string, string[]>();
+  for (const { candidate, counts, eliminated } of results) {
+    if (eliminated) continue;
+    const key = RESPONSE_OPTIONS.map(({ value }) => counts[value]).join(",");
+    const titles = groups.get(key) ?? [];
+    titles.push(candidate.movie.title);
+    groups.set(key, titles);
+  }
+  return [...groups.values()].filter((titles) => titles.length > 1);
 }
 
 export function defaultLimits(now = Date.now()): Limits {

@@ -9,28 +9,27 @@ import {
   EyeOff,
   Film,
   LockKeyhole,
-  Plus,
   ShieldCheck,
   Star,
-  X,
 } from "lucide-react";
 import { DEMO_LANGUAGES, DEMO_MOVIES, DEMO_PROVIDERS } from "@/lib/demo";
-import { imageUrl, type Movie } from "@/lib/tmdb";
+import type { Movie } from "@/lib/tmdb";
 import {
-  assumeCandidate,
   clearFavorite,
   eligibility,
-  PROTOTYPE_RUNTIME_MINUTES,
   remainingMinutes,
   RESPONSE_OPTIONS,
   tally,
+  tiedSurvivors,
   type Candidate,
   type Response,
 } from "@/lib/veto";
 import "@/app/veto.css";
+import "@/app/final-choice.css";
 
 import {
   SESSION_KEY,
+  confirmDecision,
   freshSession,
   readSession,
   restartSession,
@@ -43,6 +42,7 @@ import {
   type Session,
 } from "@/lib/session";
 import MoviePoster from "@/components/movie-poster";
+import RoundSuggestions from "@/components/round-suggestions";
 
 const serviceName = (id: number) =>
   DEMO_PROVIDERS.find((p) => p.provider_id === id)?.provider_name ||
@@ -64,10 +64,46 @@ const localDateTime = (value: string) => {
 function CandidateInfo({ candidate }: { candidate: Candidate }) {
   return (
     <div className="v-meta">
-      <span>{candidate.movie.runtime} min</span>
-      <span>{serviceName(candidate.source)}</span>
-      <span>{languageName(candidate.audio)} audio</span>
+      <span>{candidate.movie.runtime} min{candidate.runtimeAssumed ? " estimated" : ""}</span>
+      <span>Check {serviceName(candidate.source)} for {languageName(candidate.audio)} audio{candidate.subtitles ? " and English subtitles" : ""}</span>
     </div>
+  );
+}
+
+function FinalChoiceReview({ candidate, session, now, close, confirm }: {
+  candidate: Candidate;
+  session: Session;
+  now: number;
+  close: () => void;
+  confirm: () => void;
+}) {
+  const [accessChecked, setAccessChecked] = useState(false);
+  const reasons = eligibility(candidate, session.limits, now);
+  return (
+    <section aria-labelledby="v-final-title" className="v-panel v-final-review">
+      <h2 id="v-final-title">Choose {candidate.movie.title} for tonight?</h2>
+      <p>
+        {candidate.movie.runtime} min{candidate.runtimeAssumed ? " estimated" : ""} · Starting now, the movie would finish at{" "}
+        <strong>{time(now + candidate.movie.runtime! * 60_000)}</strong>.
+        Your finish deadline is {time(session.limits.deadline)}.
+      </p>
+      {reasons.length ? <p className="v-alert" role="alert">{reasons.join(" ")} Compare another survivor or review the shared limits.</p> : (
+        <label className="v-check">
+          <input type="checkbox" data-demo="check-viewing-access" checked={accessChecked}
+            onChange={(event) => setAccessChecked(event.target.checked)} />
+          <span>We checked playback on {serviceName(candidate.source)} with {languageName(candidate.audio)} audio
+            {session.limits.subtitles ? " and English subtitles" : ""}, including any extra cost.
+            {candidate.runtimeAssumed && " We checked the actual runtime fits before the deadline."}</span>
+        </label>
+      )}
+      <div className="v-actions">
+        <button className="v-primary" data-demo="confirm-final-pick"
+          disabled={!accessChecked || reasons.length > 0} onClick={confirm}>
+          Confirm our choice <Check size={16} />
+        </button>
+        <button className="v-secondary" onClick={close}>Back to results</button>
+      </div>
+    </section>
   );
 }
 
@@ -92,10 +128,9 @@ export default function VetoSession({
   const [now, setNow] = useState(0);
   const [storageNote, setStorageNote] = useState("");
   const [notice, setNotice] = useState("");
-  const [search, setSearch] = useState("");
-  const [suggestionError, setSuggestionError] = useState("");
   const [choice, setChoice] = useState<Response | null>(null);
   const [conflict, setConflict] = useState(false);
+  const [proposedPick, setProposedPick] = useState<Candidate | null>(null);
   const [restart, setRestart] = useState<Recovery | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const movieHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -138,6 +173,7 @@ export default function VetoSession({
   }, [s, demo]);
   const activePhase = s?.phase;
   const activeNomination = s?.nomination;
+  const suggestionView = s?.suggestionView;
   const activeVoter = s?.voter;
   const activeMovie = s?.candidates[s.index]?.movie.id;
   const candidateCount = s?.candidates.length;
@@ -148,7 +184,7 @@ export default function VetoSession({
         ? movieHeadingRef
         : headingRef;
     target.current?.focus();
-  }, [activePhase, activeNomination, activeVoter, activeMovie, candidateCount, restart]);
+  }, [activePhase, activeNomination, suggestionView, activeVoter, activeMovie, candidateCount, restart, proposedPick]);
 
   if (!s)
     return (
@@ -164,12 +200,16 @@ export default function VetoSession({
     s.names[index]?.trim() || `Viewer ${index + 1}`;
   const windowMinutes = remainingMinutes(s.limits.deadline, now);
   const current = s.candidates[s.index];
+  const displayedResponse = current && (choice ?? s.draft[current.movie.id]);
+  const vetoElsewhere = current && Object.entries(s.draft).some(
+    ([id, response]) => Number(id) !== current.movie.id && response === "veto",
+  );
   const results = tally(s.candidates, s.ballots);
+  const survivors = results.filter(({ eliminated }) => !eliminated);
+  const ties = tiedSurvivors(survivors);
+  const confirmedPick = survivors.find(({ candidate }) => candidate.movie.id === s.finalChoice?.movieId)?.candidate;
   const favoriteId = clearFavorite(results, s.limits.viewers);
   const savedIds = new Set(saved.map((movie) => movie.id));
-  const eligible = s.candidates.every(
-    (c) => eligibility(c, s.limits, now).length === 0,
-  );
   const nominating = s.nomination < s.limits.viewers;
   const stage =
     s.phase === "setup"
@@ -181,55 +221,26 @@ export default function VetoSession({
           : 3;
   const stageTitle: Record<Phase, string> = {
     setup: "A shared choice.",
-    suggest: nominating
-      ? `${name(s.nomination)}, add your suggestion.`
-      : "Your shared shortlist.",
+    suggest: s.suggestionView === "handoff"
+      ? `Pass the device to ${name(s.nomination)}.`
+      : nominating
+        ? `${name(s.nomination)}, add your suggestion.`
+        : s.suggestionView === "edit" ? "Edit group nominations." : "Tonight’s shortlist.",
     handoff:
       s.voter < s.limits.viewers
         ? `Pass the device to ${name(s.voter)}.`
         : "Bring the group back together.",
     vote: `${name(s.voter)}, what do you think?`,
     review: "Review your responses.",
-    choose: results.every((r) => r.eliminated)
+    choose: proposedPick ? "Confirm tonight’s movie." : survivors.length === 0
       ? "No movie survived this round."
       : "Your surviving movies.",
     paused: "The round is paused.",
     stopped: "That’s a wrap for tonight.",
   };
-  const combined = [...saved, ...catalogMovies].filter(
-    (m, i, list) => list.findIndex((x) => x.id === m.id) === i,
-  );
-  const available = combined.filter(
-    (m) =>
-      !s.candidates.some((c) => c.movie.id === m.id) &&
-      !s.excluded.includes(m.id) &&
-      m.title.toLowerCase().includes(search.toLowerCase()),
-  );
-  function addMovie(movie: Movie) {
-    if (s!.phase !== "suggest" || s!.candidates.length >= 6 ||
-      s!.candidates.some((candidate) => candidate.movie.id === movie.id)) return;
-    const candidate = assumeCandidate(movie, s!.limits, nominating ? s!.nomination : null);
-    const reasons = eligibility(candidate, s!.limits);
-    if (reasons.length) {
-      setSuggestionError(`${movie.title}: ${reasons.join(" ")}`);
-      return;
-    }
-    update({
-      candidates: [...s!.candidates, candidate],
-      nomination: nominating ? s!.nomination + 1 : s!.nomination,
-    });
-    setSearch("");
-    setSuggestionError("");
-    setNotice(`${movie.title} added to this round.`);
-  }
   function pick(value: Response) {
-    if (
-      value === "veto" &&
-      Object.entries(s!.draft).some(
-        ([id, response]) =>
-          Number(id) !== current.movie.id && response === "veto",
-      )
-    ) {
+    setNotice("");
+    if (value === "veto" && vetoElsewhere) {
       setChoice(null);
       setConflict(true);
       return;
@@ -239,21 +250,14 @@ export default function VetoSession({
   }
   function saveResponse() {
     if (!choice || !current) return;
-    if (
-      choice === "veto" &&
-      Object.entries(s!.draft).some(
-        ([id, response]) =>
-          Number(id) !== current.movie.id && response === "veto",
-      )
-    ) {
-      setChoice(null);
-      setConflict(true);
-      return;
-    }
-    setSession(saveSessionResponse(s!, choice));
+    const next = saveSessionResponse(s!, choice);
+    if (next === s) return;
+    const label = RESPONSE_OPTIONS.find((option) => option.value === choice)?.label;
+    const restored = s!.draft[current.movie.id] === "veto" && choice !== "veto";
+    setSession(next);
     setChoice(null);
     setConflict(false);
-    setNotice("Response saved to your turn.");
+    setNotice(`Saved “${label}” for ${current.movie.title}.${restored ? " Your veto is available again." : ""}`);
   }
   function beginFresh() {
     if (!restart) return;
@@ -262,15 +266,11 @@ export default function VetoSession({
       ? "Fresh round agreed. Previously rejected titles may be suggested again, with fresh responses."
       : "Fresh round started. Only recorded objections stay excluded; other films may be suggested again.");
     setRestart(null);
-    setSuggestionError("");
-    setSearch("");
     setChoice(null);
     setConflict(false);
   }
   function startEvening() {
     setSession(freshSession());
-    setSuggestionError("");
-    setSearch("");
     setChoice(null);
     setNotice("");
     setConflict(false);
@@ -316,22 +316,24 @@ export default function VetoSession({
           <h1 ref={headingRef} tabIndex={-1}>
             {stageTitle[s.phase]}
           </h1>
-          <p>
+          {(s.phase === "suggest" || s.phase === "choose") && <p>
             {s.phase === "suggest"
-                ? "Everyone gets a suggestion. Only movies that fit your agreed limits enter the round."
-                : ["vote", "review"].includes(s.phase)
-                  ? "Your responses stay covered when you finish. You can correct them before submitting."
-                  : s.phase === "choose"
-                    ? "Voting is complete. Add any surviving movies to your shortlist to keep them for later."
-                    : "A little clarity makes room for a better evening."}
-          </p>
+                ? s.suggestionView === "handoff" ? "The next viewer can begin when they have the device."
+                  : nominating ? "Suggest one movie for tonight or skip your turn."
+                  : s.suggestionView === "edit" ? "Remove a movie or add an idea together. The round can hold up to six."
+                  : "Nominations are complete. Review these movies together before everyone votes."
+                : (proposedPick ? "Check the finish time and playback details together."
+                      : confirmedPick ? "You can still save other surviving movies for later." : survivors.length
+                      ? "Discuss the surviving movies, then choose one together. You can also save ideas for later."
+                      : "Each movie received at least one veto. Try another set, review the limits, or stop here.")}
+          </p>}
         </div>
           {s.phase !== "choose" && <div className="v-time-chip">
             <Clock3 size={17} />
             <span>
               <strong>{windowMinutes} min</strong> remaining
               <br />
-              End by {time(s.limits.deadline)}
+              Finish movie by {time(s.limits.deadline)}
             </span>
           </div>}
       </header>}
@@ -340,7 +342,7 @@ export default function VetoSession({
           {storageNote}
         </p>
       )}
-      {notice && (
+      {notice && s.phase !== "setup" && (
         <p className="v-notice" role="status">
           {notice}
         </p>
@@ -373,13 +375,13 @@ export default function VetoSession({
             <div>
               <strong>Reset</strong>
               <p>
-                All candidates and responses. Everyone gets a
+                All candidates and responses{confirmedPick ? " and tonight’s confirmed pick" : ""}. Everyone gets a
                 fresh nomination opportunity, a new turn, and one veto.
               </p>
             </div>
             <div>
               <strong>Recheck</strong>
-              <p>Remaining time and shared requirements for every new nomination.</p>
+              <p>{windowMinutes} minutes remain until {time(s.limits.deadline)}. Every new movie must fit the time and shared requirements.</p>
             </div>
           </div>
           <p>
@@ -404,11 +406,12 @@ export default function VetoSession({
           {s.phase === "setup" && (
             <div className="v-grid v-setup-grid">
               <form
+                id="v-setup-form"
                 className="v-panel v-setup"
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (
-                    windowMinutes > 0 &&
+                    remainingMinutes(s.limits.deadline) > 0 &&
                     s.limits.services.length &&
                     s.limits.audioLanguages.length
                   )
@@ -420,7 +423,6 @@ export default function VetoSession({
                 }}
               >
                 <div className="v-section-title">
-                  <span>01</span>
                   <div>
                     <h1 ref={headingRef} tabIndex={-1}>Who’s watching?</h1>
                   </div>
@@ -468,9 +470,8 @@ export default function VetoSession({
                 </div>
                 <div className="v-divider" />
                 <div className="v-section-title">
-                  <span>02</span>
                   <div>
-                    <h2>The evening</h2>
+                    <h2>Viewing limits</h2>
                   </div>
                 </div>
                 <label className="v-field">
@@ -489,8 +490,7 @@ export default function VetoSession({
                   />
                 </label>
                 <p className="v-hint">
-                  Now {time(now)} · {windowMinutes} minutes available for the
-                  film.
+                  The credits should finish by this time. If you start now, you have {windowMinutes} minutes.
                 </p>
                 <fieldset className="v-fieldset">
                   <legend>Streaming services you can use</legend>
@@ -570,219 +570,37 @@ export default function VetoSession({
                   />
                   <span>Require English subtitles for every movie</span>
                 </label>
-                <p className="v-hint v-setup-privacy">
-                  <LockKeyhole size={13} /> Private turns; final counts may
-                  reveal preferences.
-                </p>
-                <div className="v-actions">
-                  <button type="submit" className="v-primary" data-demo="continue">
-                    Continue to suggestions <ArrowRight size={17} />
-                  </button>
-                </div>
               </form>
+              <aside className="v-panel v-setup-summary" aria-labelledby="v-setup-summary-title">
+                <h2 id="v-setup-summary-title">Tonight’s setup</h2>
+                <dl>
+                  <dt>{s.limits.viewers} viewers</dt>
+                  <dd>{s.names.slice(0, s.limits.viewers).map((_, i) => name(i)).join(", ")}</dd>
+                  <dt>Movie must finish by</dt>
+                  <dd>{new Date(s.limits.deadline).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })} · {time(s.limits.deadline)}</dd>
+                  <dt>Streaming services</dt>
+                  <dd>{s.limits.services.map(serviceName).join(", ") || "Choose a streaming service"}</dd>
+                  <dt>Accepted audio</dt>
+                  <dd>{s.limits.audioLanguages.map(languageName).join(", ") || "Choose an audio language"}</dd>
+                  <dt>English subtitles</dt>
+                  <dd>{s.limits.subtitles ? "Required for every movie" : "Optional"}</dd>
+                </dl>
+                <p className="v-hint">Review these settings together before nominating.</p>
+                {notice && <p className="v-alert" role="alert">{notice}</p>}
+                <button type="submit" form="v-setup-form" className="v-primary" data-demo="continue">
+                  Continue to suggestions <ArrowRight size={17} />
+                </button>
+              </aside>
             </div>
           )}
 
           {s.phase === "suggest" && (
-            <div className="v-grid">
-              <div className="v-panel">
-                <div className="v-section-title">
-                  <span>
-                    {nominating ? (
-                      String(s.nomination + 1).padStart(2, "0")
-                    ) : (
-                      <Plus size={17} />
-                    )}
-                  </span>
-                  <div>
-                    <h2>
-                      {nominating
-                        ? `Suggestion ${s.nomination + 1} of ${s.limits.viewers}`
-                        : "Add a few more options"}
-                    </h2>
-                    <p>
-                      {nominating
-                        ? "Choose one movie, or explicitly skip your suggestion."
-                        : "Up to six distinct movies. A smaller set is fine."}
-                    </p>
-                  </div>
-                </div>
-                {s.candidates.length < 6 && (
-                  <>
-                    <label className="v-field">
-                      Find a movie
-                      <input
-                        type="search"
-                        data-demo="search"
-                        placeholder="Search the collection or your saved ideas"
-                        value={search}
-                        onChange={(e) => { setSearch(e.target.value); setSuggestionError(""); }}
-                      />
-                    </label>
-                    <div className="v-catalog">
-                      {available.map((m) => (
-                        <button
-                          key={m.id}
-                          data-demo-movie={m.id}
-                          className="v-catalog-row"
-                          onClick={() => addMovie(m)}
-                        >
-                          <span className="v-mini-poster">
-                            {m.poster_path ? (
-                              <img
-                                src={imageUrl(m.poster_path)}
-                                alt=""
-                                loading="lazy"
-                              />
-                            ) : (
-                              <Film size={15} />
-                            )}
-                          </span>
-                          <span>
-                            <strong>{m.title}</strong>
-                            <small>
-                              {m.release_date?.slice(0, 4)} ·{" "}
-                              {m.runtime
-                                ? `${m.runtime} min`
-                                : `${PROTOTYPE_RUNTIME_MINUTES} min assumed`}
-                              {saved.some((x) => x.id === m.id)
-                                ? " · Saved idea"
-                                : ""}
-                            </small>
-                          </span>
-                          <Plus size={17} />
-                        </button>
-                      ))}
-                    </div>
-                    {!available.length && (
-                      <p className="v-hint">
-                        No more movies match. Browse live TMDB and save another
-                        idea, review the limits, or stop for tonight.
-                      </p>
-                    )}
-                    {catalogNote && <p className="v-hint">{catalogNote}</p>}
-                    {suggestionError && <p className="v-error" role="alert">{suggestionError}</p>}
-                  </>
-                )}
-                {nominating ? (
-                  <div className="v-actions">
-                    <button
-                      className="v-secondary"
-                      onClick={() => {
-                        update({ nomination: s.nomination + 1 });
-                        setSearch("");
-                        setSuggestionError("");
-                      }}
-                    >
-                      Skip my suggestion
-                    </button>
-                  </div>
-                ) : (
-                  <div className="v-actions">
-                    <button
-                      className="v-primary"
-                      disabled={!s.candidates.length || !eligible}
-                      onClick={startVoting}
-                      data-demo="start-voting"
-                    >
-                      Start private voting <ArrowRight size={16} />
-                    </button>
-                    <button className="v-text" onClick={onExplore}>
-                      Explore more movies
-                    </button>
-                  </div>
-                )}
-                {!nominating && !s.candidates.length && (
-                  <div className="v-alert">
-                    <strong>No eligible titles yet.</strong>
-                    <p>
-                      Add a movie that fits, review shared limits, or
-                      stop for tonight. Your limits have not been relaxed.
-                    </p>
-                  </div>
-                )}
-                <div className="v-actions">
-                  <button
-                    className="v-text"
-                    onClick={() => setRestart("limits")}
-                  >
-                    Review shared limits
-                  </button>
-                  <button className="v-text" onClick={() => setRestart("reconsider")}>
-                    Reconsider rejected titles
-                  </button>
-                  <button
-                    className="v-text"
-                    onClick={() => update({ phase: "stopped" })}
-                  >
-                    Stop for tonight
-                  </button>
-                </div>
-              </div>
-              <aside className="v-panel v-shortlist">
-                <div className="v-label-row">
-                  <h2>Tonight’s shortlist</h2>
-                  <span>{s.candidates.length} / 6</span>
-                </div>
-                <p className="v-hint">
-                  End by {time(s.limits.deadline)} · {windowMinutes} min
-                  remaining
-                </p>
-                {!s.candidates.length && (
-                  <div className="v-empty">
-                    <Film size={29} />
-                    <p>
-                      Your first suggestion
-                      <br />
-                      starts the conversation.
-                    </p>
-                  </div>
-                )}
-                {s.candidates.map((c) => (
-                  <div className="v-shortlist-item" key={c.movie.id}>
-                    <div className="v-label-row">
-                      <strong>{c.movie.title}</strong>
-                      <button
-                        className="v-icon"
-                        aria-label={`Remove ${c.movie.title} from round`}
-                        onClick={() =>
-                          update({
-                            candidates: s.candidates.filter(
-                              (x) => x.movie.id !== c.movie.id,
-                            ),
-                            nomination: s.nomination,
-                          })
-                        }
-                      >
-                        <X size={15} />
-                      </button>
-                    </div>
-                    <small>
-                      {c.nominatedBy === null
-                        ? "Group-added choice"
-                        : `${name(c.nominatedBy)}’s suggestion`}
-                    </small>
-                    <CandidateInfo candidate={c} />
-                    {eligibility(c, s.limits, now).map((reason) => (
-                      <p className="v-error" key={reason}>
-                        {reason}
-                      </p>
-                    ))}
-                  </div>
-                ))}
-                <div className="v-privacy-note">
-                  <EyeOff size={16} />
-                  <p>
-                    Next: private turns.
-                    <br />
-                    <span>
-                      Each viewer responds to the same set. Changing the set
-                      after voting begins requires a fresh round.
-                    </span>
-                  </p>
-                </div>
-              </aside>
-            </div>
+            <RoundSuggestions
+              key={`${s.nomination}-${s.suggestionView || "suggest"}`}
+              session={s} update={update} name={name} now={now} catalogMovies={catalogMovies}
+              saved={saved} catalogNote={catalogNote} onExplore={onExplore} startVoting={startVoting}
+              onRecover={setRestart}
+            />
           )}
 
           {s.phase === "handoff" && (
@@ -792,26 +610,21 @@ export default function VetoSession({
               </div>
               <p className="v-kicker">RESPONSES COVERED</p>
               <h2>
-                {s.voter < s.limits.viewers
-                  ? `Ready, ${name(s.voter)}?`
-                  : "Everyone has finished."}
+                {s.voter > 0 ? `${name(s.voter - 1)} submitted a ballot.` : "Ready for private voting?"}
               </h2>
               <p>
                 {s.voter < s.limits.viewers
-                  ? `${s.voter} of ${s.limits.viewers} turns complete. Only begin when you have the device.`
-                  : "Individual answers stay covered. View the totals together and make your own choice."}
-              </p>
-              <p className="v-hint">
-                Private on screen, not anonymous. Group totals can allow others
-                to infer a response.
+                  ? `Viewer ${s.voter + 1} of ${s.limits.viewers} · ${name(s.voter)}. Begin when you have the device.`
+                  : `All ${s.limits.viewers} ballots are in. Look at the totals together.`}
               </p>
               {s.voter < s.limits.viewers && (
                 <p className="v-hint">
-                  Access, accessibility, audio, subtitles, and time are hard
-                  requirements. If one is unmet, use access review rather than
-                  spending your preference veto.
+                  Each viewer gets one veto per round. A single veto removes a movie even when others want to see it.
                 </p>
               )}
+              <p className="v-hint v-private-note"><LockKeyhole size={14} />
+                Individual answers stay hidden. In a small group, totals may reveal a preference.
+              </p>
               <button
                 className="v-primary"
                 data-demo={s.voter < s.limits.viewers ? "begin-turn" : "show-results"}
@@ -834,13 +647,10 @@ export default function VetoSession({
             <div className="v-ballot">
               <div className="v-label-row">
                 <span className="v-kicker" id="v-movie-position">
-                  MOVIE {s.index + 1} OF {s.candidates.length}
+                  VIEWER {s.voter + 1} OF {s.limits.viewers} · MOVIE {s.index + 1} OF {s.candidates.length}
                 </span>
-                <span className="v-allowance">
-                  {1 -
-                    Object.values(s.draft).filter((v) => v === "veto")
-                      .length}{" "}
-                  veto remaining
+                <span className="v-allowance" aria-live="polite">
+                  {vetoElsewhere || displayedResponse === "veto" ? 0 : 1} veto remaining
                 </span>
               </div>
               <div className="v-panel v-vote-movie">
@@ -848,7 +658,7 @@ export default function VetoSession({
                 <div>
                   <p className="v-kicker">
                     {current.movie.release_date?.slice(0, 4)} ·{" "}
-                    {current.movie.runtime} MINUTES
+                    {current.movie.runtime} MINUTES{current.runtimeAssumed ? " (ESTIMATED)" : ""}
                   </p>
                   <h2 ref={movieHeadingRef} tabIndex={-1} aria-describedby="v-movie-position">
                     {current.movie.title}
@@ -869,12 +679,12 @@ export default function VetoSession({
                     className={`v-response ${r.value === "veto" ? "v-veto" : ""}`}
                     aria-pressed={
                       !conflict &&
-                      (choice || s.draft[current.movie.id]) === r.value
+                      displayedResponse === r.value
                     }
                     onClick={() => pick(r.value)}
                   >
                     <span className="v-radio">
-                      {(choice || s.draft[current.movie.id]) === r.value && (
+                      {!conflict && displayedResponse === r.value && (
                         <Check size={14} />
                       )}
                     </span>
@@ -884,9 +694,7 @@ export default function VetoSession({
                 ))}
               </div>
               <p className="v-hint">
-                These responses express preference. A newly discovered access,
-                audio, subtitle, or accessibility problem needs a shared review;
-                it does not use your preference veto.
+                If a movie is inaccessible, use “Access or accessibility issue” to review the group’s limits.
               </p>
               {conflict && (
                 <div className="v-alert" role="alert">
@@ -936,6 +744,7 @@ export default function VetoSession({
                   onClick={() => {
                     update({ phase: "review" });
                     setChoice(null);
+                    setConflict(false);
                   }}
                 >
                   Review saved responses
@@ -952,6 +761,7 @@ export default function VetoSession({
 
           {s.phase === "review" && (
             <div className="v-panel v-ballot">
+              <p className="v-kicker">{name(s.voter)} · Viewer {s.voter + 1} of {s.limits.viewers}</p>
               <p className="v-hint">
                 Saved for this turn · {Object.keys(s.draft).length} of{" "}
                 {s.candidates.length} answered ·{" "}
@@ -979,11 +789,7 @@ export default function VetoSession({
                   </button>
                 </div>
               ))}
-              <p className="v-hint">
-                Changing a saved veto to another response restores your
-                allowance. Finish submits the complete ballot and covers it
-                before handoff.
-              </p>
+              <p className="v-hint">Edit any saved answer. Submitting your ballot hides your answers and ends your turn.</p>
               <div className="v-actions">
                 <button
                   className="v-primary"
@@ -995,7 +801,7 @@ export default function VetoSession({
                     setChoice(null);
                   }}
                 >
-                  Finish my turn <Check size={16} />
+                  Submit my ballot <Check size={16} />
                 </button>
                 <button className="v-text" onClick={pause}>
                   Pause this round
@@ -1007,17 +813,43 @@ export default function VetoSession({
             </div>
           )}
 
-          {s.phase === "choose" && (
+          {s.phase === "choose" && proposedPick && (
+            <FinalChoiceReview candidate={proposedPick} session={s} now={now} close={() => setProposedPick(null)}
+              confirm={() => {
+                const at = Date.now();
+                const next = confirmDecision(s, proposedPick.movie.id, at);
+                setNow(at);
+                if (next === s) return;
+                setSession(next);
+                setProposedPick(null);
+                setNotice(`The group chose ${proposedPick.movie.title} for tonight.`);
+              }}
+            />
+          )}
+
+          {s.phase === "choose" && !proposedPick && (
             <>
               <div className="v-results-note">
                 <ShieldCheck size={20} />
                 <p>
-                  <strong>{s.ballots.length} completed ballots.</strong> Every
-                  row shows all four totals. A veto removes a movie. Keep as
-                  many survivors as you like in Shortlist; they stay saved on
-                  this device. Order follows your round.
+                  <strong>{s.ballots.length} completed ballots.</strong> One veto eliminates a movie.
+                  {survivors.length > 0 && " Each survivor is an option the group can choose."}
                 </p>
               </div>
+              {confirmedPick && (
+                <section className="v-final-receipt" aria-label="Confirmed group choice" data-demo="confirmed-pick">
+                  <Check aria-hidden="true" size={22} />
+                  <div><p>Tonight’s confirmed pick</p><h2>{confirmedPick.movie.title}</h2></div>
+                </section>
+              )}
+              {survivors.length > 1 && !favoriteId && !ties.length && (
+                <p className="v-tie-note">There’s no single majority favorite. Compare the four totals and discuss which movie fits tonight.</p>
+              )}
+              {ties.map((titles) => (
+                <p className="v-tie-note" key={titles.join("\n")}>
+                  <strong>Tied support.</strong> {new Intl.ListFormat("en").format(titles)} received the same totals in all four categories.
+                </p>
+              ))}
               <div className="v-results">
                 {results.map(({ candidate: c, counts, eliminated }) => (
                   <article
@@ -1030,7 +862,7 @@ export default function VetoSession({
                         <Star size={44} strokeWidth={6} className="v-favorite-sticker-edge" />
                         <Star size={44} strokeWidth={1.4} className="v-favorite-sticker-star" />
                       </span>
-                      <p className="v-favorite-label">Group favorite</p>
+                      <p className="v-favorite-label" title="A majority gave this survivor Really Want, more than any other survivor.">Group favorite</p>
                     </>}
                     <div className="v-result-title">
                       <h2>{c.movie.title}</h2>
@@ -1050,39 +882,43 @@ export default function VetoSession({
                       ))}
                     </div>
                     {!eliminated && (
-                      <button
-                        className="v-secondary"
-                        data-demo-save={c.movie.id}
-                        disabled={savedIds.has(c.movie.id)}
-                        aria-label={savedIds.has(c.movie.id)
-                          ? `${c.movie.title} is in your shortlist`
-                          : `Add ${c.movie.title} to shortlist`}
-                        onClick={() => {
-                          onSaveMovie(c.movie);
-                          setNotice(`${c.movie.title} added to your shortlist.`);
-                        }}
-                      >
-                        {savedIds.has(c.movie.id)
-                          ? <>In shortlist <Check size={15} /></>
-                          : <>Add to shortlist <Bookmark size={15} /></>}
-                      </button>
+                      <div className="v-pick-actions">
+                        <button
+                          className="v-primary"
+                          data-demo-choose={c.movie.id}
+                          disabled={confirmedPick?.movie.id === c.movie.id}
+                          aria-label={confirmedPick?.movie.id === c.movie.id ? `${c.movie.title} is tonight’s pick` : `Choose ${c.movie.title} for tonight`}
+                          onClick={() => { setNow(Date.now()); setProposedPick(c); }}
+                        >
+                          {confirmedPick?.movie.id === c.movie.id ? <>Tonight’s pick <Check size={16} /></> : "Choose for tonight"}
+                        </button>
+                        <button
+                          className="v-secondary"
+                          data-demo-save={c.movie.id}
+                          disabled={savedIds.has(c.movie.id)}
+                          aria-label={savedIds.has(c.movie.id)
+                            ? `${c.movie.title} is in your shortlist`
+                            : `Add ${c.movie.title} to shortlist`}
+                          onClick={() => {
+                            onSaveMovie(c.runtimeAssumed ? { ...c.movie, runtime: undefined } : c.movie);
+                            setNotice(`${c.movie.title} added to your shortlist.`);
+                          }}
+                        >
+                          {savedIds.has(c.movie.id)
+                            ? <>In shortlist <Check size={15} /></>
+                            : <>Add to shortlist <Bookmark size={15} /></>}
+                        </button>
+                      </div>
                     )}
                   </article>
                 ))}
               </div>
-              {results.every((r) => r.eliminated) && (
-                <p className="v-alert">
-                  Every title received a firm objection. Enthusiasm never
-                  overrides a veto. Try another set, review limits by agreement,
-                  or stop.
-                </p>
-              )}
               <div className="v-actions">
-                <button className="v-primary" onClick={onOpenShortlist} data-demo="view-shortlist">
+                <button className="v-secondary" onClick={onOpenShortlist} data-demo="view-shortlist">
                   View shortlist <Bookmark size={16} />
                 </button>
                 <button
-                  className="v-secondary"
+                  className={survivors.length ? "v-secondary" : "v-primary"}
                   onClick={() => setRestart("another")}
                 >
                   Try another set
@@ -1097,7 +933,7 @@ export default function VetoSession({
                   className="v-text"
                   onClick={() => update({ phase: "stopped" })}
                 >
-                  Stop for tonight
+                  {confirmedPick ? "Finish for tonight" : "Stop for tonight"}
                 </button>
               </div>
             </>
@@ -1147,11 +983,8 @@ export default function VetoSession({
               <div className="v-cover-icon">
                 <Film size={32} />
               </div>
-              <h2>Time together is the point.</h2>
-              <p>
-                You can leave the choice for another evening. No one needs to
-                withdraw a firm objection.
-              </p>
+              <h2>{confirmedPick ? confirmedPick.movie.title : "Session ended."}</h2>
+              <p>{confirmedPick ? "Your group confirmed this movie for tonight." : "You can leave the choice for another evening."}</p>
               <button className="v-primary" onClick={startEvening}>
                 Plan another evening <ArrowRight size={17} />
               </button>

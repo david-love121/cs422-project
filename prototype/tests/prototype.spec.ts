@@ -366,7 +366,7 @@ test("empty results and resetting unchanged filters remain usable", async ({
   await expect(page.locator("#movies")).toHaveAttribute("aria-busy", "false");
 });
 
-test("a saved server movie joins the round directly with its known runtime", async ({ page }) => {
+test("a saved server movie joins the round with its known runtime after confirmation", async ({ page }) => {
   await mockServer(page);
   await page.goto("/");
   await page.getByRole("button", { name: "Explore", exact: true }).click();
@@ -381,10 +381,14 @@ test("a saved server movie joins the round directly with its known runtime", asy
   await page.getByRole("button", { name: "Continue to suggestions", exact: true }).click();
   await page.getByRole("searchbox", { name: "Find a movie", exact: true }).fill(movie.title);
   await page.getByRole("button", { name: /^Server Test Movie 2024/ }).click();
+  await page.getByRole("button", { name: "Add my suggestion", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   const candidate = page.locator(".v-shortlist-item").filter({ hasText: movie.title });
   await expect(candidate).toBeVisible();
   await expect(candidate).toContainText("85 min");
+  await page.locator('[data-demo="finish-nomination"]').click();
+  await expect(page.getByRole("heading", { name: "Pass the device to Sam.", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Begin my suggestion" }).click();
   await expect(page.getByRole("heading", { name: "Sam, add your suggestion.", exact: true })).toBeVisible();
 });
 

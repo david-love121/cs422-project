@@ -1,6 +1,6 @@
 # Veto
 
-Veto helps two to six people find movies they are willing and able to watch on one shared device. Set practical limits, add suggestions, respond privately, and keep any surviving movies in a permanent shortlist. Voting does not require the group to pick one winner.
+Veto helps two to six people find movies they are willing and able to watch on one shared device. Set practical limits, suggest movies, and vote privately. The group can confirm one survivor for tonight and save any number for later.
 
 **[Open the hosted app](https://cs422-veto.vercel.app)**
 
@@ -9,9 +9,9 @@ Veto helps two to six people find movies they are willing and able to watch on o
 **Setup → Suggest → Vote → Results**
 
 1. **Setup:** enter the viewers, movie-end deadline, streaming services, accepted audio languages, and English-subtitle requirement.
-2. **Suggest:** each viewer nominates a movie or explicitly skips. The group can add more options, up to six distinct movies. Clicking a title adds it immediately; known runtime conflicts appear inline.
+2. **Suggest** a movie or skip. Each viewer can inspect a title, add or change it, then finish their turn and pass the device to the named viewer. The group reviews the collected movies and can edit the list of up to six before starting private voting.
 3. **Vote:** pass the shared device between viewers. Each viewer selects, saves, reviews, and submits a complete private ballot.
-4. **Results:** see the four response totals for every movie. Each survivor has an **Add to shortlist** button. Save several, one, or none; saved movies show **In shortlist**. **View shortlist** opens the collection, which remains on this device after reloading.
+4. **Results** show all four response totals, vetoed movies, and ties. Choose a survivor, check the end time and playback details, and confirm the group’s pick for tonight. **Add to shortlist** saves any survivor independently. **View shortlist** opens the saved collection on this device.
 
 | Response | Meaning | Effect |
 | --- | --- | --- |
@@ -114,7 +114,7 @@ All application code is under [`prototype/`](./prototype/).
 | `Limits` | Viewer count, concrete end timestamp, agreed service IDs, audio codes, and subtitle requirement |
 | `Candidate` | A movie plus assumed service/audio/subtitle/access fields and who nominated it; group additions use no individual owner |
 | `Ballot` | A map from candidate movie IDs to the four response values |
-| `Session` | Current phase, limits, names, candidates, nomination/viewer/movie positions, saved current-turn responses, submitted ballots, and excluded title IDs |
+| `Session` | Current phase, limits, names, candidates, nomination/viewer/movie positions, saved current-turn responses, submitted ballots, excluded title IDs, and any confirmed group choice |
 
 ### How a round progresses
 
@@ -123,29 +123,29 @@ All application code is under [`prototype/`](./prototype/).
 | Internal phase | What happens next |
 | --- | --- |
 | `setup` | Validate a future deadline and at least one service/audio option, then open suggestions |
-| `suggest` | Add or skip each viewer's nomination; optionally add group choices; `startVoting` rechecks eligibility before handoff |
+| `suggest` | Inspect and add a title or skip, finish each viewer’s turn, and hand off by name. Review or edit the round before `startVoting` rechecks eligibility |
 | `handoff` | Cover responses until the next viewer explicitly begins; after the final submission, offer group results |
 | `vote` | Keep a tentative selection in component memory; `saveResponse` records it in the current draft and advances the movie |
 | `review` | Show the current viewer's saved responses for correction; `submitTurn` requires a complete ballot, clears the draft, and covers the next turn |
-| `choose` | Historical internal name for the **Results** stage; display totals and allow independent shortlist saves for every survivor |
+| `choose` | Show group totals and ties, confirm a survivor for tonight, and save any survivors to Shortlist |
 | `paused` | Conceal the active private turn; resume through handoff or agree to a fresh round |
 | `stopped` | End the evening without requiring a selected movie |
 
 `assumeCandidate` retains a known positive runtime or uses 120 minutes. It prefers matching provider/original-language metadata, otherwise the first agreed service/audio option, and assumes the agreed subtitle/access conditions. `eligibility` checks runtime against the time window, service/audio agreement, required subtitles, and access. These practical checks apply when preparing and starting a round.
 
-`tally` counts all four responses in candidate order. Any veto eliminates the movie; enthusiasm cannot override it, and totals do not reorder movies or automatically select a winner. `clearFavorite` identifies a survivor only when it has more **Really Want** responses than any other survivor and more than half the viewers chose **Really Want**. That card gets a light teal background, a **Group favorite** label, and a yellow paper-style star sticker centered across its upper-right corner. Ties and rounds without a majority favorite receive no special highlight; the sticker’s entrance respects reduced-motion preferences. Results let any number of survivors enter the permanent shortlist. Saving is independent of the original deadline because the shortlist also holds ideas for later.
+`tally` counts all four responses in candidate order. Any veto eliminates the movie; enthusiasm cannot override it, and totals do not reorder movies or automatically select a winner. `clearFavorite` identifies a survivor only when it has more **Really Want** responses than any other survivor and more than half the viewers chose **Really Want**. That card gets a light teal background, a **Group favorite** label, and a yellow paper-style star sticker centered across its upper-right corner. Survivors with identical totals in all four categories are labeled as tied. The sticker’s entrance respects reduced-motion preferences. The group can confirm an eligible survivor after rechecking its finish time and playback access. Any number of survivors can enter the permanent shortlist. Saving is independent of the original deadline because the shortlist also holds ideas for later.
 
 Home's `addSaved` callback adds by movie ID only when absent. Result buttons become disabled **In shortlist** buttons once saved. Explore/details retain their separate save/remove toggle. Neither action writes to the voting ballots.
 
-`restartSession` explains and resets nominations/ballots while keeping the agreement and actual recorded objections. Reviewing limits returns to Setup; another set returns to Suggest. Deliberate reconsideration releases rejected IDs only after agreement. Restoring an active private vote/review always shows its cover first. Older stored `confirm`/`done` rounds migrate to Results, retaining all completed ballots and candidates rather than enforcing their previous single choice.
+`restartSession` explains and resets nominations/ballots while keeping the agreement and actual recorded objections. Reviewing limits returns to Setup; another set returns to Suggest. Deliberate reconsideration releases rejected IDs only after agreement. Restoring an active private vote/review always shows its cover first. Older stored rounds reopen in Results with their ballots and candidates. A valid previously confirmed choice is retained.
 
 ### The automated live-demo walkthrough
 
-Open the logo menu and select **Start demo**. The roughly 2:15 presentation uses prepared data, a party of **Maya, Leo, Priya, Sam, and Alex**, and five real movies. It fills out setup, enables Hindi/Tamil audio and required English subtitles, searches for each nomination, shows the first two private voting turns, fades during the second viewer’s review to abbreviate the remaining turns, returns during Alex’s fourth movie, and shows his entire final movie response and ballot review. It then explains two vetoed titles and saves the three survivors: Glass Onion, Maharaja, and The Adam Project.
+Open the logo menu and select **Start demo**. The roughly 2:15 presentation uses prepared data, a party of **Maya, Leo, Priya, Sam, and Alex**, and five real movies. It fills out setup, enables Hindi/Tamil audio and required English subtitles, adds each nomination, passes the device by name, reviews the shortlist, shows the first two private voting turns, fades during the second viewer’s review to abbreviate the remaining turns, returns during Alex’s fourth movie, and shows his entire final movie response and ballot review. It then explains the two eliminations, confirms Glass Onion for tonight, and saves Glass Onion, Maharaja, and The Adam Project.
 
 The walkthrough operates the actual interface. `walkthroughSteps` builds the ordered script; `runWalkthrough` finds controls through stable `data-demo` attributes, scrolls them into view, moves a pointer, shows stationary amber click ripples, calls the normal button click handlers, and types through native input/change events. Each ripple keeps its original document position while the cursor moves or the page scrolls; independent pulses finish fading before being removed. It does not insert completed ballots or results. The same eligibility checks, response-saving functions, tally, and shortlist callbacks used manually produce the demonstrated outcome. During Leo’s review at the end of the second turn, a translucent overlay gradually darkens, desaturates, and blurs the app. A small centered window says **Simulated voting continues...**, with dots appearing at two-second intervals during the eight-second transition. Behind it, Leo submits his reviewed ballot, Priya and Sam complete their turns, and Alex answers his first four movies at an increasing pace. The veil fades away while his fourth response is selected. The normal pointer and click pacing then show that response being saved, his complete fifth-movie response, and his final review and submission. All five ballots still contribute to the results. The dots and background voting follow the playback clock, so pausing also pauses the transition’s progress.
 
-The 135-second timeline gives 12 seconds to setup, 18.7 to suggestions, 34.3 to voting (including the eight-second overlay and visible final response), 40 to comparing results, and 30 to saving and viewing the final shortlist. The first turn explains voting in full and the second shows the handoff and repeated process; later turns are abbreviated so over half the presentation shows the outcome. Cumulative deadlines keep the overall duration at 2:15 rather than accumulating timing drift. The driver waits for controls to render and respects **Pause / Resume**, **Restart / Replay**, and **Exit demo** (also Escape). Reduced-motion settings remove animated scrolling, ripples, and overlay fades while retaining the walkthrough and its timing.
+The 135-second timeline gives 12 seconds to setup, 18.7 to suggestions, 34.3 to voting (including the eight-second overlay and visible final response), 40 to comparing results, and 30 to confirming the group’s choice and saving the survivors. The first turn explains voting in full and the second shows the handoff and repeated process; later turns are abbreviated so over half the presentation shows the outcome. Cumulative deadlines keep the overall duration at 2:15 rather than accumulating timing drift. The driver waits for controls to render and respects **Pause / Resume**, **Restart / Replay**, and **Exit demo** (also Escape). Reduced-motion settings remove animated scrolling, ripples, and overlay fades while retaining the walkthrough and its timing.
 
 Demo state is separate from personal state: Home uses a temporary in-memory movie collection, the session skips browser-storage writes, and source preferences are not persisted during playback. Exit restores the previous workspace, data source, saved movies, and round. The underlying interface is inert during playback so stray clicks cannot disrupt the presentation; the playback controls remain available. Reloading also returns to personal data.
 
@@ -171,7 +171,7 @@ The service uses the same response shapes for local and live data. Demo pages co
 
 | Storage key | Location | Lifetime and contents |
 | --- | --- | --- |
-| `veto-session-v1` | `sessionStorage` | Current round, names, and saved/submitted responses; survives a reload in that tab |
+| `veto-session-v1` | `sessionStorage` | Current round, names, saved/submitted responses, and confirmed pick across reloads in that tab |
 | `movie-night-shortlist-v1` | `localStorage` | Permanent saved movie collection across reloads and later visits on the same browser; the older key name preserves existing saves |
 | `veto-preferences-v1` | `localStorage` | Light/dark theme and demo/live source preferences |
 
@@ -222,8 +222,9 @@ pnpm test:e2e
 | `api.spec.ts` | Actual route-handler requests and an unintercepted browser-to-API browsing/save flow |
 | `prototype.spec.ts` | Discovery filters, details, retries, stored shortlist recovery, limits, and write failures |
 | `settings.spec.ts` | Persistent preferences, keyboard menu controls, source changes, errors, and request cancellation |
-| `walkthrough.test.ts`, `walkthrough.spec.ts` | Five-viewer story coherence, three truthful survivors, UI-driven playback, pause/replay/exit, personal-data isolation, and persistent shortlist clearing |
+| `walkthrough.test.ts`, `walkthrough.spec.ts` | Five-viewer story, confirmed group choice, three saved survivors, UI-driven playback, pause/replay/exit, personal-data isolation, and persistent shortlist clearing |
 | `veto-flow.spec.ts` | Nominations, private turns, totals, veto/access review, recovery, multiple survivor saves, persistence, and older completed rounds |
+| `final-choice.spec.ts` | Ties, playback confirmation, deadline changes, and restoring the group’s pick after a reload |
 
 Node runs the pure/server tests with the React server condition and TypeScript loader. Playwright runs desktop and iPhone 13 projects. By default it builds and owns a production demo server at `http://127.0.0.1:3001`, using no TMDB secret. Stop a development server first because the build shares `.next/`. `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` selects a compatible system Chromium binary; `BASE_URL` selects an existing external app. API checks explicitly request demo mode for repeatable results.
 

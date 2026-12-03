@@ -19,7 +19,7 @@ export const DEMO_BALLOTS: Response[][] = [
   ["want", "want", "okay", "prefer", "okay"],
 ];
 export const DEMO_SURVIVORS = [DEMO_FILMS[1], DEMO_FILMS[0], DEMO_FILMS[2]];
-export const DEMO_CHAPTERS = ["The party", "Suggestions", "Private votes", "The results", "Keep the good ones"];
+export const DEMO_CHAPTERS = ["The party", "Suggestions", "Private votes", "The results", "Choose and save"];
 
 type Step = {
   kind: "click" | "type" | "select" | "look" | "hold" | "skip-votes";
@@ -50,11 +50,19 @@ export function walkthroughSteps(): Step[] {
   add("click", target("subtitles"), 1500);
   add("click", target("continue"), 1700);
   DEMO_FILMS.forEach((movie, index) => {
-    caption = { chapter: 1, title: `${DEMO_PARTY[index]} brings a suggestion.`, detail: `${movie.title}. Each person gets the same chance to contribute.` };
-    add("type", target("search"), 1600, movie.title);
-    add("click", `[data-demo-movie="${movie.id}"]`, 1840);
+    const viewer = DEMO_PARTY[index];
+    if (index > 0) {
+      caption = { chapter: 1, title: `Pass the device to ${viewer}.`, detail: `${viewer} starts their own suggestion turn.` };
+      add("click", target("begin-nomination"), 450);
+    }
+    caption = { chapter: 1, title: `${viewer} brings a suggestion.`, detail: `Find ${movie.title} and check the movie details.` };
+    add("type", target("search"), 1300, movie.title);
+    add("click", `[data-demo-movie="${movie.id}"]`, 480);
+    add("click", target("confirm-nomination"), 570);
+    caption = { chapter: 1, title: `${viewer} has added a movie.`, detail: "The title stays visible until the viewer finishes their turn." };
+    add("click", target("finish-nomination"), 730);
   });
-  caption = { chapter: 1, title: "Five suggestions. Equal say.", detail: "The same five movies go to every viewer, one private turn at a time." };
+  caption = { chapter: 1, title: "Review tonight’s five suggestions.", detail: "The group checks the collected titles before private voting begins." };
   add("click", target("start-voting"), 1500);
   caption = { chapter: 2, title: "Maya’s private turn.", detail: "Really Want, Okay, Prefer another, or Veto. Select first, then save." };
   add("click", target("begin-turn"), 1500);
@@ -107,13 +115,19 @@ export function walkthroughSteps(): Step[] {
   add("look", `[data-demo-result="${DEMO_FILMS[3].id}"]`, 7000);
   caption = { chapter: 3, title: "Two objections. Three survivors.", detail: "Jaane Jaan also received a veto. Glass Onion, Maharaja, and The Adam Project remain." };
   add("look", `[data-demo-result="${DEMO_FILMS[4].id}"]`, 7000);
-  caption = { chapter: 4, title: "Keep every survivor.", detail: "Save three good options. Nobody has to force a single winner." };
-  DEMO_SURVIVORS.forEach((movie) => add("click", `[data-demo-save="${movie.id}"]`, 3000));
+  caption = { chapter: 4, title: "The friends choose Glass Onion.", detail: "They agree on tonight’s movie and check that everyone can watch it." };
+  add("click", `[data-demo-choose="${DEMO_FILMS[1].id}"]`, 1800);
+  add("click", target("check-viewing-access"), 1800);
+  add("click", target("confirm-final-pick"), 2300);
+  caption = { chapter: 4, title: "Glass Onion is tonight’s pick.", detail: "The group has confirmed its choice. All three surviving movies can still be saved." };
+  add("look", target("confirmed-pick"), 3100);
+  caption = { chapter: 4, title: "Save the three survivors.", detail: "Each saved movie will be available in Shortlist for another evening." };
+  DEMO_SURVIVORS.forEach((movie) => add("click", `[data-demo-save="${movie.id}"]`, 2000));
   add("click", target("view-shortlist"), 2000);
-  caption = { chapter: 4, title: "All three, saved together.", detail: "Glass Onion, Maharaja, and The Adam Project are now in Shortlist. Keep the options that work." };
-  add("look", ".movie-grid", 10000);
-  caption = { chapter: 4, title: "Five friends. Three movies to look forward to.", detail: "Everyone contributed. Real objections were respected. The good options stay together." };
-  add("look", ".movie-grid", 9000);
+  caption = { chapter: 4, title: "All three, saved together.", detail: "Glass Onion, Maharaja, and The Adam Project are now in Shortlist." };
+  add("look", ".movie-grid", 8000);
+  caption = { chapter: 4, title: "Glass Onion tonight. Two ideas for later.", detail: "Everyone had a private vote and the friends made the final choice together." };
+  add("look", ".movie-grid", 5000);
   return steps;
 }
 

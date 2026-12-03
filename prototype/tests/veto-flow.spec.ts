@@ -15,25 +15,30 @@ async function setup(page: Page) {
   await page.getByLabel("Viewer 1 name").fill("Alex");
   await page.getByLabel("Viewer 2 name").fill("Sam");
   await page.getByLabel("Require English subtitles for every movie").check();
+  const summary = page.getByRole("complementary", { name: "Tonight’s setup" });
+  await expect(summary).toContainText("Alex, Sam");
+  await expect(summary).toContainText("Required for every movie");
   const deadline = await page.getByLabel("Movie must end by", { exact: true }).inputValue();
   await expectNoOverflow(page);
   await page.getByRole("button", { name: "Continue to suggestions" }).click();
   return deadline;
 }
 
-async function addCandidate(page: Page, title: string) {
+async function addCandidate(page: Page, title: string, last = false) {
   await page.getByRole("searchbox", { name: "Find a movie" }).fill(title);
   await page.getByRole("button", { name: new RegExp(`^${escape(title)} \\d{4}`) }).click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("button", { name: "Add my suggestion", exact: true }).click();
   await expect(page.locator(".v-shortlist-item").filter({ hasText: title })).toBeVisible();
+  await page.locator('[data-demo="finish-nomination"]').click();
+  if (!last) await page.getByRole("button", { name: "Begin my suggestion" }).click();
 }
 
 async function prepareRound(page: Page) {
   const deadline = await setup(page);
   await addCandidate(page, FIRST);
   await expect(page.getByRole("heading", { name: "Sam, add your suggestion." })).toBeVisible();
-  await addCandidate(page, SECOND);
-  await expect(page.getByRole("heading", { name: "Your shared shortlist." })).toBeVisible();
+  await addCandidate(page, SECOND, true);
+  await expect(page.getByRole("heading", { name: "Tonight’s shortlist." })).toBeVisible();
   await page.getByRole("button", { name: "Start private voting" }).click();
   return deadline;
 }
@@ -52,7 +57,7 @@ async function submitTurn(page: Page, responses: [Answer, Answer]) {
   await beginTurn(page);
   for (const response of responses) await answer(page, response);
   await expect(page.getByRole("heading", { name: "Review your responses." })).toBeVisible();
-  await page.getByRole("button", { name: "Finish my turn" }).click();
+  await page.getByRole("button", { name: "Submit my ballot" }).click();
   await expect(page.getByText("RESPONSES COVERED", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: FIRST, exact: true })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: SECOND, exact: true })).toHaveCount(0);
@@ -72,6 +77,7 @@ test("two viewers nominate, submit covered ballots, and save a surviving movie p
   await prepareRound(page);
   await submitTurn(page, ["Veto", "Okay"]);
   await expect(page.getByRole("heading", { name: "Pass the device to Sam." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Alex submitted a ballot." })).toBeVisible();
   await submitTurn(page, ["Really Want", "Prefer another"]);
   await page.getByRole("button", { name: "Show group results" }).click();
   const eliminated = resultFor(page, FIRST);
@@ -116,12 +122,12 @@ test("a second genuine objection can pause the round, while correcting an accide
   await expect(page.getByText("0 veto remaining", { exact: true })).toBeVisible();
   await page.getByRole("group", { name: "Your response" }).getByRole("button", { name: /^Veto / }).click();
   await page.getByRole("button", { name: "Review existing veto" }).click();
-  await expect(page.getByRole("button", { name: "Finish my turn" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Submit my ballot" })).toBeDisabled();
   await page.getByRole("button", { name: `Edit ${FIRST}`, exact: true }).click();
   await answer(page, "Really Want");
   await expect(page.getByText("1 veto remaining", { exact: true })).toBeVisible();
   await answer(page, "Veto");
-  await page.getByRole("button", { name: "Finish my turn" }).click();
+  await page.getByRole("button", { name: "Submit my ballot" }).click();
   await submitTurn(page, ["Okay", "Okay"]);
   await page.getByRole("button", { name: "Show group results" }).click();
   await expect(resultFor(page, FIRST).getByText("Survived — no vetoes", { exact: true })).toBeVisible();
@@ -297,7 +303,7 @@ test("nomination and keyboard voting focus announce the new viewer and movie", a
   await setup(page);
   await addCandidate(page, FIRST);
   await expect(page.getByRole("heading", { name: "Sam, add your suggestion." })).toBeFocused();
-  await addCandidate(page, SECOND);
+  await addCandidate(page, SECOND, true);
   await page.getByRole("button", { name: "Start private voting" }).click();
   await beginTurn(page);
   await expect(page.getByRole("heading", { name: FIRST, exact: true })).toBeFocused();
@@ -309,10 +315,10 @@ test("nomination and keyboard voting focus announce the new viewer and movie", a
   const nextHeading = page.getByRole("heading", { name: SECOND, exact: true });
   await expect(nextHeading).toBeFocused();
   await expect(nextHeading).toHaveAttribute("aria-describedby", "v-movie-position");
-  await expect(page.locator("#v-movie-position")).toHaveText("MOVIE 2 OF 2");
+  await expect(page.locator("#v-movie-position")).toHaveText("VIEWER 1 OF 2 · MOVIE 2 OF 2");
 });
 
-test("a saved film with unknown metadata is nominated immediately using prototype defaults", async ({ page }) => {
+test("a saved film with unknown metadata can be reviewed and nominated with the round plan", async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem("movie-night-shortlist-v1", JSON.stringify([{
       id: 9000001, title: "Prototype film", original_language: "ja", genre_ids: [],
@@ -322,13 +328,18 @@ test("a saved film with unknown metadata is nominated immediately using prototyp
   await setup(page);
   await page.getByRole("searchbox", { name: "Find a movie" }).fill("Prototype film");
   await page.getByRole("button", { name: /^Prototype film 2024/ }).click();
+  await page.getByRole("button", { name: "Add my suggestion", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   const added = page.locator(".v-shortlist-item").filter({ hasText: "Prototype film" });
-  await expect(added).toContainText("120 min");
+  await expect(added).toContainText("120 min assumed");
+  await page.reload();
+  await expect(added).toContainText("120 min assumed");
   await expect(added).toContainText("Netflix");
   await expect(added).toContainText("English audio");
   await expect(page.getByText("English subtitles assumed", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Prototype access assumptions", { exact: true })).toHaveCount(0);
+  await page.locator('[data-demo="finish-nomination"]').click();
+  await page.getByRole("button", { name: "Begin my suggestion" }).click();
   await expect(page.getByRole("heading", { name: "Sam, add your suggestion." })).toBeFocused();
 });
 
@@ -353,7 +364,7 @@ test("ineligible proposals and a private access review never spend a preference 
     await expect(page.locator(".v-shortlist-item")).toHaveCount(0);
   }
   await addCandidate(page, FIRST);
-  await addCandidate(page, SECOND);
+  await addCandidate(page, SECOND, true);
   await page.getByRole("button", { name: "Start private voting" }).click();
   await beginTurn(page);
   await expect(page.getByText("1 veto remaining", { exact: true })).toBeVisible();
@@ -385,16 +396,12 @@ test("three desktop viewers and six mobile viewers complete larger rounds with t
   await page.goto("/");
   await page.getByLabel("Number of viewers").selectOption(String(viewers));
   await page.getByRole("button", { name: "Continue to suggestions", exact: true }).click();
-  for (const title of titles) {
-    await page.getByRole("searchbox", { name: "Find a movie" }).fill(title);
-    await page.getByRole("button", { name: new RegExp(`^${escape(title)} \\d{4}`) }).click();
-    await expect(page.locator(".v-shortlist-item").filter({ hasText: title })).toBeVisible();
-  }
+  for (const title of titles) await addCandidate(page, title, title === titles.at(-1));
   await page.getByRole("button", { name: "Start private voting", exact: true }).click();
   for (let viewer = 0; viewer < viewers; viewer += 1) {
     await beginTurn(page);
     for (let index = 0; index < titles.length; index += 1) await answer(page, "Okay");
-    await page.getByRole("button", { name: "Finish my turn", exact: true }).click();
+    await page.getByRole("button", { name: "Submit my ballot", exact: true }).click();
     await expect(page.getByText("RESPONSES COVERED", { exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: FIRST, exact: true })).toHaveCount(0);
   }
@@ -411,4 +418,42 @@ test("three desktop viewers and six mobile viewers complete larger rounds with t
   }
   await expect(page.getByRole("heading", { name: "Your surviving movies.", exact: true })).toBeVisible();
   await expectNoOverflow(page);
+});
+
+test("nominations can be corrected before handoff and the group can revise its shortlist before voting", async ({ page }) => {
+  await setup(page);
+  const search = page.getByRole("searchbox", { name: "Find a movie" });
+  await search.fill("no title matches this");
+  await expect(page.getByText(/No match in the titles currently shown/)).toBeVisible();
+  await search.fill(FIRST);
+  await page.getByRole("button", { name: /^Soul 2020/ }).click();
+  await expect(page.getByRole("heading", { name: FIRST, exact: true })).toBeFocused();
+  await expect(page.getByText("Added to tonight’s shortlist", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Add my suggestion" }).click();
+  await page.reload();
+  await expect(page.locator(".v-round-added")).toContainText(FIRST);
+  await page.getByRole("button", { name: "Change my suggestion" }).click();
+  await search.fill(SECOND);
+  await page.getByRole("button", { name: /^The Grand Budapest Hotel 2014/ }).click();
+  await page.getByRole("button", { name: "Replace my suggestion" }).click();
+  await expect(page.locator(".v-round-added")).toContainText(SECOND);
+  await expect(page.getByLabel("Current suggestion")).not.toContainText(FIRST);
+  await page.getByRole("button", { name: "Remove my suggestion" }).click();
+  await expect(page.locator(".v-round-added")).toHaveCount(0);
+  await page.getByRole("button", { name: "Skip my suggestion" }).click();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Pass the device to Sam." })).toBeVisible();
+  await expect(search).toHaveCount(0);
+  await page.getByRole("button", { name: "Begin my suggestion" }).click();
+  await addCandidate(page, SECOND, true);
+  await expect(search).toHaveCount(0);
+  await expect(page.getByText("Nominated by Sam", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Edit group nominations" }).click();
+  await search.fill(FIRST);
+  await page.getByRole("button", { name: /^Soul 2020/ }).click();
+  await page.getByRole("button", { name: "Add group suggestion" }).click();
+  await page.getByRole("button", { name: "Review tonight’s shortlist" }).click();
+  await expect(page.getByText("Added by the group", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "2 movies are ready to review." })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start private voting" })).toBeEnabled();
 });

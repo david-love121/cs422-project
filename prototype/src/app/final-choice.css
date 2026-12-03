@@ -1,0 +1,27 @@
+.v-final-receipt {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 18px 22px;
+  margin-bottom: 24px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 9%, var(--white));
+  color: var(--ink);
+}
+
+.v-final-receipt svg { flex-shrink: 0; color: var(--accent); }
+.v-final-receipt p { margin: 0 0 4px; font-size: 13px; }
+.v-final-receipt h2 { margin: 0; font-size: 22px; }
+.v-tie-note {
+  margin: 0 0 24px;
+  padding-left: 16px;
+  border-left: 3px solid var(--accent);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.v-pick-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.v-final-review { max-width: 620px; }
+.v-final-review h2 { margin: 0 0 16px; font-size: 23px; }
+.v-final-review p { font-size: 14px; line-height: 1.65; }
+.v-final-review .v-check { font-size: 14px; }

@@ -1,0 +1,52 @@
+.v-nominations h2 { margin-bottom: 1rem; }
+.v-nominations .v-catalog-row strong { font-size: 1rem; }
+.v-nominations .v-catalog-row small,
+.v-film-facts, .v-nomination-progress li span, .v-result-synopsis {
+  color: var(--muted);
+  font-size: .875rem;
+  line-height: 1.5;
+}
+.v-result-synopsis {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-top: .25rem;
+}
+.v-nomination-progress ol { list-style: none; padding: 0; margin: 0; }
+.v-nomination-progress li {
+  display: grid;
+  gap: .25rem;
+  padding: .75rem 0;
+  border-top: 1px solid var(--line);
+}
+.v-nomination-progress li[aria-current] strong { color: var(--accent); }
+.v-round-added, .v-round-preview, .v-round-card {
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  padding: 1rem;
+  overflow-wrap: anywhere;
+}
+.v-round-card h3, .v-round-added h3, .v-round-preview h3 {
+  font-size: 1.125rem;
+  line-height: 1.35;
+  margin: .35rem 0;
+}
+.v-round-added { background: var(--accent-soft); border-color: var(--accent); margin: 1rem 0; }
+.v-round-origin {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  font-size: .875rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+.v-film-facts, .v-film-synopsis { margin: .45rem 0; }
+.v-film-synopsis { font-size: .95rem; }
+.v-round-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  gap: 1rem;
+  margin: 1.25rem 0;
+}
+.v-nomination-progress .v-round-card { margin: .75rem 0; }

@@ -36,4 +36,11 @@ test("the 2:15 presentation shows two voting turns and devotes 70 seconds to res
   assert.equal(steps[fade + 1].selector, '[data-demo="save-response"]');
   assert.equal(steps[fade + 2].title, "Alex’s final movie · 5 of 5");
   assert.equal(steps[fade + 3].selector, '[data-demo-response="okay"]');
+  const clickTargets = steps.filter((step) => step.kind === "click").map((step) => step.selector);
+  assert.equal(clickTargets.filter((target) => target === '[data-demo="confirm-nomination"]').length, DEMO_PARTY.length);
+  assert.equal(clickTargets.filter((target) => target === '[data-demo="finish-nomination"]').length, DEMO_PARTY.length);
+  assert.equal(clickTargets.filter((target) => target === '[data-demo="begin-nomination"]').length, DEMO_PARTY.length - 1);
+  const choose = clickTargets.indexOf(`[data-demo-choose="${DEMO_FILMS[1].id}"]`);
+  assert.ok(choose >= 0);
+  assert.deepEqual(clickTargets.slice(choose + 1, choose + 3), ['[data-demo="check-viewing-access"]', '[data-demo="confirm-final-pick"]']);
 });

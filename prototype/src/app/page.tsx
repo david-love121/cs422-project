@@ -721,7 +721,7 @@ export default function Home() {
             catalogMovies={dataMode === "live" ? live.movies : undefined}
             catalogNote={dataMode === "live"
               ? catalogError || live.error || (!catalog || live.loading
-                ? "Loading live movies…" : "Live movie collection.")
+                ? "Loading live movies…" : "Search this page of Explore results and your saved ideas. Use Explore for more titles.")
               : undefined}
           />
         ) : (

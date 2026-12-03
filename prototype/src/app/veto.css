@@ -839,15 +839,28 @@
 }
 
 .v-setup-grid {
-  display: block;
-  max-width: 820px;
   margin-top: 28px;
 }
-.v-setup-privacy {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-top: 25px;
+.v-setup-summary dl {
+  margin: 1.25rem 0;
+}
+.v-setup-summary dt {
+  margin-top: 1rem;
+  color: var(--muted);
+  font-size: .875rem;
+}
+.v-setup-summary dd {
+  margin: .2rem 0 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.v-setup-summary .v-primary {
+  width: 100%;
+}
+.v-private-note svg {
+  display: inline;
+  vertical-align: middle;
+  margin-right: .35em;
 }
 .v-intro {
   margin-top: 30px;

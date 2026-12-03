@@ -27,11 +27,13 @@ export type Session = {
   names: string[];
   candidates: Candidate[];
   nomination: number;
+  suggestionView?: "handoff" | "edit";
   voter: number;
   index: number;
   draft: Ballot;
   ballots: Ballot[];
   excluded: number[];
+  finalChoice: { movieId: number; at: number } | null;
   resume: "vote" | "review";
 };
 
@@ -48,6 +50,7 @@ export function freshSession(now = Date.now()): Session {
     draft: {},
     ballots: [],
     excluded: [],
+    finalChoice: null,
     resume: "vote",
   };
 }
@@ -110,7 +113,8 @@ export function parseSession(value: unknown): Session | null {
       item.accessConfirmed !== true ||
       !(item.nominatedBy === null || integer(item.nominatedBy, 0, limits.viewers - 1)) ||
       raw.excluded.includes(movie.id)) return null;
-    candidates.push({ movie, source: item.source, audio: item.audio, subtitles: item.subtitles,
+    candidates.push({ movie, ...(item.runtimeAssumed === true ? { runtimeAssumed: true } : {}),
+      source: item.source, audio: item.audio, subtitles: item.subtitles,
       accessConfirmed: true, nominatedBy: item.nominatedBy });
   }
   if (new Set(candidates.map(({ movie }) => movie.id)).size !== candidates.length ||
@@ -118,8 +122,7 @@ export function parseSession(value: unknown): Session | null {
     !raw.ballots.every((ballot) => validBallot(ballot, candidates, true)) ||
     raw.ballots.length !== raw.voter) return null;
 
-  // Older rounds ended with a single choice. Restore their complete ballots
-  // to results so every survivor can be saved without losing the round.
+  // Older rounds used separate confirmation screens. Keep their ballots visible in results.
   const phase: Phase = raw.phase === "confirm" || raw.phase === "done"
     ? "choose" : raw.phase as Phase;
   const active = ["handoff", "vote", "review", "choose", "paused"].includes(phase);
@@ -133,13 +136,30 @@ export function parseSession(value: unknown): Session | null {
   if (phase === "handoff" && raw.voter === limits.viewers &&
     (Object.keys(raw.draft).length || raw.index !== 0 || raw.resume !== "vote")) return null;
 
+  // A historical choice stays valid after its deadline. Check the time it was made.
+  const storedChoice = raw.finalChoice ?? (raw.phase === "done"
+    ? { movieId: raw.chosen, at: raw.confirmedAt } : null);
+  let finalChoice: Session["finalChoice"] = null;
+  if ((phase === "choose" || phase === "stopped") && raw.voter === limits.viewers &&
+    object(storedChoice) && movieId(storedChoice.movieId) &&
+    typeof storedChoice.at === "number" && Number.isFinite(new Date(storedChoice.at).getTime())) {
+    const candidate = candidates.find(({ movie }) => movie.id === storedChoice.movieId);
+    if (candidate && !raw.ballots.some((ballot) => ballot[candidate.movie.id] === "veto") &&
+      !eligibility(candidate, limits as Limits, storedChoice.at).length) {
+      finalChoice = { movieId: candidate.movie.id, at: storedChoice.at };
+    }
+  }
+
   return {
     version: 1, phase,
     limits: { viewers: limits.viewers, deadline: limits.deadline, services: [...limits.services],
       audioLanguages: [...limits.audioLanguages], subtitles: limits.subtitles },
+    ...(phase === "suggest" && ((raw.suggestionView === "handoff" && raw.nomination < limits.viewers) ||
+      (raw.suggestionView === "edit" && raw.nomination === limits.viewers))
+      ? { suggestionView: raw.suggestionView } : {}),
     names: [...raw.names] as string[], candidates, nomination: raw.nomination, voter: raw.voter,
     index: raw.index, draft: { ...raw.draft }, ballots: raw.ballots.map((ballot) => ({ ...ballot })),
-    excluded: [...raw.excluded], resume: raw.resume as "vote" | "review",
+    finalChoice, excluded: [...raw.excluded], resume: raw.resume as "vote" | "review",
   };
 }
 
@@ -206,4 +226,13 @@ export function startVoting(session: Session, now = Date.now()): Session {
 export function pauseSession(session: Session): Session {
   if (session.phase !== "vote" && session.phase !== "review") return session;
   return { ...session, phase: "paused", resume: session.phase };
+}
+
+/** Commit only a surviving movie that still fits when the group confirms. */
+export function confirmDecision(session: Session, movieId: number, now = Date.now()): Session {
+  const candidate = session.candidates.find(({ movie }) => movie.id === movieId);
+  if (session.phase !== "choose" || session.ballots.length !== session.limits.viewers ||
+    !candidate || session.ballots.some((ballot) => !ballot[movieId] || ballot[movieId] === "veto") ||
+    eligibility(candidate, session.limits, now).length) return session;
+  return { ...session, finalChoice: { movieId, at: now } };
 }

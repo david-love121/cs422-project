@@ -24,7 +24,7 @@ test("clear shortlist removes persistent saves and an empty menu skips the disab
   await expect(menu.getByRole("menuitem", { name: "Start demo", exact: true })).toBeFocused();
 });
 
-test("the automated five-viewer demo reaches three survivors without overwriting a personal round or shortlist", async ({ page }) => {
+test("the five-viewer demo confirms tonight’s pick and saves three survivors without overwriting a personal round or shortlist", async ({ page }) => {
   test.setTimeout(60_000);
   const errors: string[] = [], upstream: string[] = [], live: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -79,7 +79,9 @@ test("the automated five-viewer demo reaches three survivors without overwriting
     await expect(page.locator(".v-result").nth(index).locator(".v-counts strong")).toHaveText(expectedTotals[index]);
   await expect(page.getByText("English subtitles assumed", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Prototype access assumptions", { exact: true })).toHaveCount(0);
-  await page.clock.runFor(WALKTHROUGH_DURATION - 69_000 + 20_000);
+  await page.clock.runFor(44_000);
+  await expect(page.locator('[data-demo="confirmed-pick"]')).toContainText("Glass Onion");
+  await page.clock.runFor(WALKTHROUGH_DURATION - 113_000 + 20_000);
   await expect(demo).toHaveAttribute("data-demo-status", "complete");
   await expect(page.locator(".movie-grid .movie-card")).toHaveCount(3);
   await expect(page.locator(".movie-grid")).toContainText("Glass Onion");
@@ -143,7 +145,7 @@ test("starting from live data uses only prepared movies during playback and rest
   await expect(menu.getByRole("menuitemcheckbox", { name: "Live data", exact: true })).toHaveAttribute("aria-checked", "true");
   playing = true;
   await menu.getByRole("menuitem", { name: "Start demo", exact: true }).click();
-  await page.clock.runFor(22_000);
+  await page.clock.runFor(13_000);
   await expect(page.locator('[data-demo="search"]')).toBeVisible();
   await expect(page.locator('[data-demo-movie]')).not.toHaveCount(0);
   expect(duringDemo).not.toContain("live");

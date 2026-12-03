@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEMO_MOVIES } from "../src/lib/demo";
 import {
+  confirmDecision,
   freshSession,
   parseSession,
   pauseSession,
@@ -136,7 +137,7 @@ test("prototype defaults preserve requirements and access review never spends a 
   assert.deepEqual(next.ballots, []);
 });
 
-test("legacy single-choice rounds restore all completed voting results without a selected winner", () => {
+test("legacy results retain every ballot and only a completed decision retains its choice", () => {
   const prior = session({ phase: "choose", voter: 2, ballots: [complete("veto"), complete()] });
   for (const phase of ["confirm", "done"]) {
     const restored = readSession(JSON.stringify({ ...prior, phase,
@@ -144,7 +145,24 @@ test("legacy single-choice rounds restore all completed voting results without a
     assert.equal(restored?.phase, "choose");
     assert.deepEqual(restored?.candidates, prior.candidates);
     assert.deepEqual(restored?.ballots, prior.ballots);
+    assert.deepEqual(restored?.finalChoice, phase === "done" ? { movieId: movies[1].id, at: now } : null);
     assert.equal("chosen" in restored!, false);
     assert.equal("confirmedAt" in restored!, false);
   }
+});
+
+test("confirmation rechecks the deadline, vetoes and viewing conditions at the moment of commitment", () => {
+  const round = session({ phase: "choose", voter: 2, ballots: [complete("veto"), complete()] });
+  const survivor = movies[1].id;
+  assert.equal(confirmDecision(round, movies[0].id, now), round);
+  const late = Date.parse(round.limits.deadline) - 1;
+  assert.equal(confirmDecision(round, survivor, late), round);
+  const unavailable = { ...round, candidates: [candidates[0], { ...candidates[1], accessConfirmed: false }] };
+  assert.equal(confirmDecision(unavailable, survivor, now), unavailable);
+  const confirmed = confirmDecision(round, survivor, now);
+  assert.deepEqual(confirmed.finalChoice, { movieId: survivor, at: now });
+  assert.deepEqual(parseSession(confirmed)?.finalChoice, confirmed.finalChoice);
+  assert.deepEqual(parseSession({ ...confirmed, phase: "stopped" })?.finalChoice, confirmed.finalChoice);
+  assert.equal(parseSession({ ...confirmed, finalChoice: { movieId: movies[0].id, at: now } })?.finalChoice, null);
+  assert.equal(restartSession(confirmed, "another", now).finalChoice, null);
 });

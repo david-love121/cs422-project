@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Film } from "lucide-react";
 import MoviePoster from "./movie-poster";
+import BackButton from "./back-button";
 import { DEMO_GENRES, DEMO_LANGUAGES, DEMO_PROVIDERS } from "@/lib/demo";
 import type { Recovery, Session } from "@/lib/session";
 import type { Movie } from "@/lib/tmdb";
@@ -65,6 +66,7 @@ export default function RoundSuggestions({
   const [groupNotice, setGroupNotice] = useState("");
   const previewHeading = useRef<HTMLHeadingElement>(null);
   const searchBox = useRef<HTMLInputElement>(null);
+  const finishButton = useRef<HTMLButtonElement>(null);
   const catalog = [...new Map([...catalogMovies, ...saved].map((movie) => [movie.id, movie])).values()];
   const matches = catalog.filter((movie) => movie.title.toLowerCase().includes(search.trim().toLowerCase()));
   const available = matches.filter((movie) =>
@@ -130,6 +132,9 @@ export default function RoundSuggestions({
 
   if (suggestionView === "handoff") {
     return <div className="v-panel v-cover">
+      {nomination > 0 && <BackButton onClick={() => update({ nomination: nomination - 1, suggestionView: undefined })}>
+        Back to {name(nomination - 1)}’s suggestion
+      </BackButton>}
       <p className="v-kicker">Viewer {nomination + 1} of {viewers}</p>
       <h2>Ready, {name(nomination)}?</h2>
       <p>{nomination} of {viewers} suggestion turns complete.</p>
@@ -151,6 +156,7 @@ export default function RoundSuggestions({
 
   if (!nominating && !groupEdit) {
     return <section className="v-panel" aria-label="Shortlist review">
+      <BackButton onClick={() => update({ suggestionView: "edit" })}>Back to nominations</BackButton>
       <h2>{candidates.length === 0 ? "No movies on tonight’s shortlist." :
         `${candidates.length} ${candidates.length === 1 ? "movie is" : "movies are"} ready to review.`}</h2>
       {candidates.length > 0 ? <>
@@ -159,19 +165,48 @@ export default function RoundSuggestions({
       </> : <p className="v-hint">{!catalog.length
         ? (catalogNote || "There are no movies in this collection yet.")
         : noEligible ? "No available title fits the current limits. Review your limits or explore more movies."
-        : "Open group nominations to add a movie before voting."}</p>}
+        : "Go back to nominations to add a movie before voting."}</p>}
       <div className="v-actions">
         <button className="v-primary" disabled={!candidates.length || !!problems.length}
           onClick={startVoting} data-demo="start-voting">Start private voting</button>
-        <button className="v-secondary" onClick={() => update({ suggestionView: "edit" })}>Edit group nominations</button>
       </div>
       {recoveryActions}
     </section>;
   }
 
+  function openReplacementSearch() {
+    setReplacing(true);
+    setGroupNotice("");
+    requestAnimationFrame(() => searchBox.current?.focus());
+  }
+
+  let backButton;
+  if (preview) {
+    backButton = <BackButton onClick={() => {
+      setSelected(null);
+      setError("");
+      requestAnimationFrame(() => searchBox.current?.focus());
+    }}>Back to search</BackButton>;
+  } else if (replacing) {
+    backButton = <BackButton onClick={() => {
+      setReplacing(false);
+      setError("");
+      requestAnimationFrame(() => finishButton.current?.focus());
+    }}>Back to my added suggestion</BackButton>;
+  } else if (groupEdit) {
+    backButton = <BackButton onClick={() => update({ suggestionView: undefined })}>Back to shortlist</BackButton>;
+  } else if (nomination > 0) {
+    backButton = <BackButton onClick={() => update({ suggestionView: "handoff" })}>Back to {name(nomination)}’s handoff</BackButton>;
+  } else if (added) {
+    backButton = <BackButton onClick={openReplacementSearch}>Back to search</BackButton>;
+  } else if (!candidates.length) {
+    backButton = <BackButton onClick={() => update({ phase: "setup", suggestionView: undefined })}>Back to setup</BackButton>;
+  }
+
   const canSearch = !added || replacing;
   return <div className="v-grid v-nominations">
     <section className="v-panel" aria-label={groupEdit ? "Group suggestions" : "Current suggestion"}>
+      {backButton}
       <h2>{groupEdit ? "Add a group suggestion" : `Viewer ${nomination + 1} of ${viewers}`}</h2>
       {groupNotice && <p className="v-hint" role="status">{groupNotice}</p>}
       {added && <div className="v-shortlist-item v-round-added" role="status">
@@ -180,8 +215,8 @@ export default function RoundSuggestions({
         <RoundDetails candidate={added} />
       </div>}
       {added && !replacing && <div className="v-actions">
-        <button className="v-primary" data-demo="finish-nomination" onClick={finish}>Finish {name(nomination)}’s turn</button>
-        <button className="v-secondary" onClick={() => { setReplacing(true); setGroupNotice(""); }}>Change my suggestion</button>
+        <button ref={finishButton} className="v-primary" data-demo="finish-nomination" onClick={finish}>Finish {name(nomination)}’s turn</button>
+        <button className="v-secondary" onClick={openReplacementSearch}>Change my suggestion</button>
         <button className="v-text" onClick={() => remove(added)}>Remove my suggestion</button>
       </div>}
 
@@ -219,17 +254,13 @@ export default function RoundSuggestions({
             <button className="v-primary" data-demo="confirm-nomination" onClick={record}>
               {groupEdit ? "Add group suggestion" : added ? "Replace my suggestion" : "Add my suggestion"}
             </button>
-            <button className="v-secondary" onClick={() => { setSelected(null); setError(""); requestAnimationFrame(() => searchBox.current?.focus()); }}>
-              Back to search
-            </button>
           </div>
         </div>}
       </>}
       {nominating && !added && <button className="v-text" onClick={finish}>Skip my suggestion</button>}
-      {replacing && <button className="v-text" onClick={() => { setSelected(null); setReplacing(false); setError(""); }}>Keep my added suggestion</button>}
       {groupEdit && candidates.length === 6 && <p className="v-hint">All six places are filled. Remove a movie to add another.</p>}
-      {groupEdit && <div className="v-actions">
-        <button className="v-primary" onClick={() => update({ suggestionView: undefined })}>Review tonight’s shortlist</button>
+      {groupEdit && !preview && <div className="v-actions">
+        <button className="v-primary" onClick={() => update({ suggestionView: undefined })}>Done editing</button>
         <button className="v-text" onClick={onExplore}>Explore more movies</button>
       </div>}
       {recoveryActions}

@@ -1,6 +1,7 @@
 "use client";
 
 import VetoSession from "@/components/veto-session";
+import BackButton from "@/components/back-button";
 import DemoWalkthrough from "@/components/demo-walkthrough";
 import { useEffect, useRef, useState } from "react";
 import { Modal } from "@/components/dialog";
@@ -1115,8 +1116,7 @@ export default function Home() {
                   view === "explore" &&
                   live.pages > 1 && (
                     <div className="pagination">
-                      <button
-                        className="secondary-button"
+                      <BackButton
                         disabled={page === 1}
                         onClick={() => {
                           setPage((value) => value - 1);
@@ -1130,7 +1130,7 @@ export default function Home() {
                         }}
                       >
                         Previous
-                      </button>
+                      </BackButton>
                       <span>
                         Page {page} of {live.pages.toLocaleString()}
                       </span>

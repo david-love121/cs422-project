@@ -4,6 +4,30 @@
 .v-session button:disabled {
   cursor: not-allowed;
 }
+.v-back {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .45rem;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 44px;
+  padding: .55rem 1rem .55rem .7rem;
+  border: 2px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.v-back svg { flex-shrink: 0; }
+.v-back:hover:enabled { background: var(--accent); color: var(--white); }
+.v-back:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.v-back:disabled { opacity: .45; cursor: not-allowed; }
+.v-session .v-back { margin: 0 0 1.25rem; }
 .v-loading {
   min-height: 65vh;
   padding: 90px 0;

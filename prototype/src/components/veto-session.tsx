@@ -43,6 +43,7 @@ import {
 } from "@/lib/session";
 import MoviePoster from "@/components/movie-poster";
 import RoundSuggestions from "@/components/round-suggestions";
+import BackButton from "@/components/back-button";
 
 const serviceName = (id: number) =>
   DEMO_PROVIDERS.find((p) => p.provider_id === id)?.provider_name ||
@@ -81,6 +82,7 @@ function FinalChoiceReview({ candidate, session, now, close, confirm }: {
   const reasons = eligibility(candidate, session.limits, now);
   return (
     <section aria-labelledby="v-final-title" className="v-panel v-final-review">
+      <BackButton onClick={close}>Back to results</BackButton>
       <h2 id="v-final-title">Choose {candidate.movie.title} for tonight?</h2>
       <p>
         {candidate.movie.runtime} min{candidate.runtimeAssumed ? " estimated" : ""} · Starting now, the movie would finish at{" "}
@@ -101,7 +103,6 @@ function FinalChoiceReview({ candidate, session, now, close, confirm }: {
           disabled={!accessChecked || reasons.length > 0} onClick={confirm}>
           Confirm our choice <Check size={16} />
         </button>
-        <button className="v-secondary" onClick={close}>Back to results</button>
       </div>
     </section>
   );
@@ -200,7 +201,9 @@ export default function VetoSession({
     s.names[index]?.trim() || `Viewer ${index + 1}`;
   const windowMinutes = remainingMinutes(s.limits.deadline, now);
   const current = s.candidates[s.index];
-  const displayedResponse = current && (choice ?? s.draft[current.movie.id]);
+  const canReturnToShortlist = s.voter === 0 && Object.keys(s.draft).length === 0;
+  const savedResponse = current && s.draft[current.movie.id];
+  const displayedResponse = choice ?? savedResponse;
   const vetoElsewhere = current && Object.entries(s.draft).some(
     ([id, response]) => Number(id) !== current.movie.id && response === "veto",
   );
@@ -249,15 +252,28 @@ export default function VetoSession({
     setConflict(false);
   }
   function saveResponse() {
-    if (!choice || !current) return;
-    const next = saveSessionResponse(s!, choice);
+    if (!current || !displayedResponse || conflict) return;
+    const next = saveSessionResponse(s!, displayedResponse);
     if (next === s) return;
-    const label = RESPONSE_OPTIONS.find((option) => option.value === choice)?.label;
+    const label = RESPONSE_OPTIONS.find((option) => option.value === displayedResponse)?.label;
     const restored = s!.draft[current.movie.id] === "veto" && choice !== "veto";
     setSession(next);
     setChoice(null);
     setConflict(false);
-    setNotice(`Saved “${label}” for ${current.movie.title}.${restored ? " Your veto is available again." : ""}`);
+    setNotice(choice ? `Saved “${label}” for ${current.movie.title}.${restored ? " Your veto is available again." : ""}` : "");
+  }
+  function goBackInBallot() {
+    setChoice(null);
+    setConflict(false);
+    if (s!.phase === "review") {
+      update({ phase: "vote" });
+    } else if (s!.phase === "vote" && s!.index > 0) {
+      update({ index: s!.index - 1 });
+    } else if (canReturnToShortlist) {
+      update({ phase: "suggest", index: 0, suggestionView: undefined, resume: "vote" });
+    } else {
+      update({ phase: "handoff", resume: "vote" });
+    }
   }
   function beginFresh() {
     if (!restart) return;
@@ -605,6 +621,7 @@ export default function VetoSession({
 
           {s.phase === "handoff" && (
             <div className="v-panel v-cover">
+              {canReturnToShortlist && <BackButton onClick={goBackInBallot}>Back to shortlist</BackButton>}
               <div className="v-cover-icon">
                 <EyeOff size={34} />
               </div>
@@ -645,6 +662,9 @@ export default function VetoSession({
 
           {s.phase === "vote" && current && (
             <div className="v-ballot">
+              <BackButton onClick={goBackInBallot}>
+                {s.index > 0 ? "Previous movie" : canReturnToShortlist ? "Back to shortlist" : "Back to handoff"}
+              </BackButton>
               <div className="v-label-row">
                 <span className="v-kicker" id="v-movie-position">
                   VIEWER {s.voter + 1} OF {s.limits.viewers} · MOVIE {s.index + 1} OF {s.candidates.length}
@@ -731,11 +751,11 @@ export default function VetoSession({
                 </p>
                 <button
                   className="v-primary"
-                  disabled={!choice || conflict}
+                  disabled={!displayedResponse || conflict}
                   onClick={saveResponse}
                   data-demo="save-response"
                 >
-                  Save &amp; next <ArrowRight size={16} />
+                  {choice || !savedResponse ? "Save & next" : s.index + 1 === s.candidates.length ? "Review ballot" : "Next movie"} <ArrowRight size={16} />
                 </button>
               </div>
               <div className="v-actions">
@@ -761,6 +781,7 @@ export default function VetoSession({
 
           {s.phase === "review" && (
             <div className="v-panel v-ballot">
+              <BackButton onClick={goBackInBallot}>Back to ballot</BackButton>
               <p className="v-kicker">{name(s.voter)} · Viewer {s.voter + 1} of {s.limits.viewers}</p>
               <p className="v-hint">
                 Saved for this turn · {Object.keys(s.draft).length} of{" "}
